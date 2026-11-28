@@ -150,7 +150,9 @@ def confident_text(path: Path) -> list[str]:
     return hits
 
 
-def image_errors(image: Path | None, *, require_text: bool = False, forbid_text: bool = False) -> list[str]:
+def image_errors(image: Path | None, *, require_text: bool = False, forbid_text: bool = False, strict_text: bool = True) -> list[str]:
+    """OCR findings on a sheet are warnings unless strict_text: wood grain, rope, fabric weave and
+    brush strokes on generated sheets were read as text in six of six reported runs (2026-10/11)."""
     if image is None:
         return []
     errors: list[str] = []
@@ -161,7 +163,10 @@ def image_errors(image: Path | None, *, require_text: bool = False, forbid_text:
         if require_text and not hits:
             errors.append("image does not contain confident explanatory text")
         if forbid_text and hits:
-            errors.append(f"confident multi-character OCR detected: {hits}")
+            if strict_text:
+                errors.append(f"confident multi-character OCR detected: {hits}")
+            else:
+                print(f"WARNING: OCR read {hits}; textures are often misread as text, so look at the image")
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         errors.append(str(exc))
     return errors
@@ -242,7 +247,7 @@ def validate_character(args: argparse.Namespace) -> list[str]:
     if "remove the entire head" not in lowered and "remove the head" not in lowered:
         errors.append("front/back body views do not explicitly remove the head")
     errors += prohibition_errors(text, ("text", "logo", "watermark"))
-    return errors + image_errors(selected_image(args), forbid_text=True)
+    return errors + image_errors(selected_image(args), forbid_text=True, strict_text=getattr(args, "strict_text", False))
 
 
 def validate_environment(args: argparse.Namespace) -> list[str]:
@@ -252,14 +257,15 @@ def validate_environment(args: argparse.Namespace) -> list[str]:
         ("3:2", "same", "TYPE / SETTING", "CRAFT & MATERIAL SIGNATURE", "PALETTE", "KEY LANDMARKS", "ATMOSPHERE", "establishing", "material", "lighting", "top-down"),
     )
     errors += prohibition_errors(text, ("people",))
-    return errors + image_errors(selected_image(args), require_text=True)
+    # the sheet contract excludes invented labels, so text is neither required nor an error here
+    return errors + image_errors(selected_image(args), forbid_text=True, strict_text=getattr(args, "strict_text", False))
 
 
 def validate_object(args: argparse.Namespace) -> list[str]:
     text, errors = read_prompt(args.prompt)
     errors += required_terms(text, ("3:2", "one", "three", "supplementary", "detail", "exact same"))
     errors += prohibition_errors(text, ("people", "hands", "text", "logo", "watermark"))
-    return errors + image_errors(selected_image(args), forbid_text=True)
+    return errors + image_errors(selected_image(args), forbid_text=True, strict_text=getattr(args, "strict_text", False))
 
 
 def validate_vfx(args: argparse.Namespace) -> list[str]:
@@ -1634,6 +1640,7 @@ def add_prompt_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPa
     if image:
         parser.add_argument("image", type=Path, nargs="?")
         parser.add_argument("--image", dest="image_option", type=Path)
+        parser.add_argument("--strict-text", action="store_true", help="treat OCR text found on a sheet as an error")
     if profile:
         parser.add_argument("--profile")
     if paths:
